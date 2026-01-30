@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Vidi Control</title>
+    <style>
+      body {
+        width: 250px;
+        background: #1a1a1a;
+        color: #ffd700;
+        font-family: "Segoe UI", sans-serif;
+        padding: 15px;
+        text-align: center;
+      }
+      h2 {
+        margin-top: 0;
+        text-transform: uppercase;
+        letter-spacing: 2px;
+        border-bottom: 1px solid #333;
+        padding-bottom: 10px;
+      }
+      .stats {
+        margin: 20px 0;
+        padding: 15px;
+        background: #252525;
+        border-radius: 8px;
+      }
+      .stat-value {
+        font-size: 2rem;
+        font-weight: bold;
+      }
+      .stat-label {
+        font-size: 0.8rem;
+        color: #888;
+        text-transform: uppercase;
+      }
+      .toggle-container {
+        margin-top: 20px;
+      }
+      button {
+        background: transparent;
+        color: #888;
+        border: 1px solid #444;
+        padding: 5px 10px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 0.8rem;
+      }
+      button:hover {
+        color: #ddd;
+        border-color: #666;
+      }
+      .footer {
+        margin-top: 20px;
+        font-size: 0.7rem;
+        color: #555;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Vidi</h2>
+
+    <div class="stats">
+      <div class="stat-value" id="visit-count">-</div>
+      <div class="stat-label">Pages Conquered</div>
+    </div>
+
+    <div class="toggle-container">
+      <!-- Placeholder for future Enable/Disable feature -->
+      <button id="clear-cache">Clear Local Cache</button>
+    </div>
+
+    <div class="footer">Venit, Vidit, Vicit</div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,27 @@
+/* Vidi - Visual Marker Styles */
+/* Mode: Royal Gold Text (Surgical Wrapper) */
+
+/* 
+ * <vidi-text> is a custom inline element used to wrap visited text.
+ * It behaves exactly like a span but guarantees style isolation.
+ */
+vidi-text.vidi-yellow-text {
+    display: inline !important; /* Force inline to not break flow */
+    color: #e6b800 !important;
+    text-decoration-color: #e6b800 !important;
+    text-shadow: 0 0 1px rgba(230, 184, 0, 0.3);
+    
+    /* Reset parent styles that might interfere */
+    font-weight: inherit !important;
+    font-family: inherit !important;
+    font-size: inherit !important;
+    font-style: inherit !important;
+    
+    transition: color 0.3s ease;
+}
+
+/* Hover effect */
+.vidi-highlight-hover:hover vidi-text.vidi-yellow-text,
+vidi-text.vidi-yellow-text:hover {
+    color: #b38f00 !important;
+}
