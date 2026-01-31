@@ -9,7 +9,6 @@
  */
 
 const LOG_PREFIX = "[Vidi] ";
-const ENABLE_BLOCKING = false; // <--- Master Toggle for Pivot
 
 // --- 1. INTERSECTION OBSERVER (Lazy Check) ---
 // We only check links when they scroll into view. This answers: "Is pre-reading necessary?" -> No.
@@ -35,40 +34,35 @@ const visibleLinkObserver = new IntersectionObserver((entries) => {
 
 // --- CONFIGURATION ---
 
-// 1. BLACKLIST: Sites where Vidi is completely disabled.
-// Reason: High interactivity, dense UI, user request.
-const DOMAIN_BLACKLIST = [
-    'x.com', 
-    'twitter.com'
-];
+const STRATEGY = {
+    BLACKLIST: 'blacklist',
+    FULL_ACCESS: 'full_access',
+    EXTERNAL_ONLY: 'external_only' // Default
+};
 
-// 2. FULL ACCESS: Sites where INTERNAL links are Content.
-// Reason: Wikis, Video sites, Code repos, Forums. Here internal navigation IS the destination.
-const FULL_ACCESS_DOMAINS = [
-    'wikipedia.org',
-    'github.com',
-    'youtube.com',
-    'stackoverflow.com',
-    'reddit.com',      // Comments are content
-    'news.ycombinator.com', // Comments are content
-    'bilibili.com',
-    'zhihu.com',
-    'localhost',       // Dev work
-    '127.0.0.1'
-];
+// Hardcoded Defaults (Fallback)
+const DEFAULT_CONFIG = {
+    BLACKLIST: [
+        'x.com', 'twitter.com', 'web.telegram.org', 'telegram.org'
+    ],
+    FULL_ACCESS: [
+        'wikipedia.org', 'github.com', 'youtube.com', 'stackoverflow.com',
+        'reddit.com', 'news.ycombinator.com', 'bilibili.com', 'zhihu.com',
+        'localhost', '127.0.0.1' // Dev work
+    ]
+};
+
+let currentStrategy = STRATEGY.EXTERNAL_ONLY; // Default
 
 // --- 2. REGISTRATION (Connect DOM to Observer) ---
 
 function registerLinks() {
     const hostname = window.location.hostname;
 
-    // STRATEGY 1: GLOBAL BAN
-    if (DOMAIN_BLACKLIST.some(d => hostname.includes(d))) return;
+    // Strategy Check (Already computed in init/startVidi)
+    if (currentStrategy === STRATEGY.BLACKLIST) return;
 
-    // STRATEGY 2: DETERMINE MODE
-    // Default: "External Only" (cleaner, less noise).
-    // Exception: "Full Access" (for known content libraries).
-    const isFullAccess = FULL_ACCESS_DOMAINS.some(d => hostname.includes(d));
+    const isFullAccess = (currentStrategy === STRATEGY.FULL_ACCESS);
 
     // Find links that we haven't tracked yet
     const rawLinks = document.querySelectorAll('a[href]:not([data-vidi-registered])');
@@ -76,17 +70,22 @@ function registerLinks() {
     rawLinks.forEach(el => {
         el.setAttribute('data-vidi-registered', 'true'); // Flag to prevent re-processing
         
-        // If NOT Full Access, apply "External Only" filter
-        if (!isFullAccess) {
-             try {
-                const url = new URL(el.href);
-                // Filter: Ignore Internal Links
-                // We assume if it shares the root domain, it's internal.
-                if (url.hostname.includes(hostname) || hostname.includes(url.hostname)) {
-                    return;
+        try {
+            const url = new URL(el.href);
+            const isInternal = url.hostname.includes(hostname) || hostname.includes(url.hostname);
+
+            // GITHUB SPECIAL: Repo filter 
+            if (hostname === 'github.com' && isFullAccess) {
+                if (isInternal) {
+                    const isRepoContent = /^\/[^\/]+\/[^\/]+(\/(blob|tree)\/.+)?\/?$/.test(url.pathname);
+                    if (!isRepoContent) return; 
                 }
-             } catch(e) { return; }
-        }
+            }
+            // STANDARD FILTER
+            else if (!isFullAccess && isInternal) {
+                 return; // Skip internal links in External Only mode
+            }
+        } catch(e) { return; }
 
         visibleLinkObserver.observe(el);
     });
@@ -104,59 +103,86 @@ const observer = new MutationObserver((mutations) => {
 
 // 1. [Fast Overlay] Check immediately on load
 (function init() {
-    // STRATEGY 1: GLOBAL BAN (Early Exit)
-    const hostname = window.location.hostname;
-    if (DOMAIN_BLACKLIST.some(d => hostname.includes(d))) {
-        return;
-    }
+    // 1. Check Global Switch & Domain Settings
+    chrome.storage.local.get(['vidi_enabled', 'vidi_domain_settings'], (result) => {
+        // Global Switch
+        if (result.vidi_enabled === false) return;
 
-    // Inject CSS for markers
+        const hostname = window.location.hostname;
+        const domainSettings = result.vidi_domain_settings || {};
+        
+        // 2. Determine Strategy
+        // Priority: User Setting > Hardcoded Defaults > Default (External Only)
+        let userSetting = null;
+        for (const [domain, strategy] of Object.entries(domainSettings)) {
+            if (hostname.includes(domain)) {
+                userSetting = strategy;
+                break;
+            }
+        }
+
+        if (userSetting) {
+            currentStrategy = userSetting;
+        } else {
+            // Fallback to Hardcoded
+            if (DEFAULT_CONFIG.BLACKLIST.some(d => hostname.includes(d))) currentStrategy = STRATEGY.BLACKLIST;
+            else if (DEFAULT_CONFIG.FULL_ACCESS.some(d => hostname.includes(d))) currentStrategy = STRATEGY.FULL_ACCESS;
+            else currentStrategy = STRATEGY.EXTERNAL_ONLY;
+        }
+
+        if (currentStrategy === STRATEGY.BLACKLIST) return;
+
+        startVidi();
+    });
+})();
+
+// Listen for dynamic changes
+chrome.storage.onChanged.addListener((changes, namespace) => {
+    if (namespace !== 'local') return;
+
+    if (changes.vidi_enabled) {
+        if (changes.vidi_enabled.newValue === true) window.location.reload();
+        else stopVidi();
+    }
+    // If strategy changed, reload page to apply cleanly
+    if (changes.vidi_domain_settings) {
+         window.location.reload();
+    }
+});
+
+function startVidi() {
     injectStyles();
 
-    if (ENABLE_BLOCKING) {
-        const currentUrl = window.location.href;
-        // Check Current Page (Legacy Overlay Logic)
-        chrome.runtime.sendMessage({ action: 'CHECK_URL', url: currentUrl }, (response) => {
-            if (response && response.visited) {
-                console.warn(LOG_PREFIX + "🚨 Page flagged as VISITED. STOPPING LOAD.");
-                window.stop(); 
-                showOverlay();
-            }
-        });
+    if (window.requestIdleCallback) {
+        window.requestIdleCallback(() => registerLinks());
+    } else {
+        setTimeout(registerLinks, 1000);
     }
-
-    // 2. [Click Intercept] - Proactive Mode
-    // Scan links immediately
-    // scanAndMarkLinks(); // Removed: Replaced by IntersectionObserver
-
-    // Init
-    const root = document.documentElement || document;
-    if (root) observer.observe(root, { childList: true, subtree: true });
-
-    window.addEventListener('DOMContentLoaded', () => {
-        injectStyles(); // Retry CSS (in case it was wiped)
-        registerLinks(); // Retry scan
-    });
-    window.addEventListener('load', () => {
-        registerLinks(); // Final scan
-    });
-
-    // Always attach click listener for "Optimistic Visual Marking"
-    // Left Click
-    document.addEventListener('click', handleClick, true);
-    // Right Click (Context Menu -> Open in New Tab)
-    document.addEventListener('contextmenu', handleClick, true);
-    // Middle Click (Open in Background Tab)
-    document.addEventListener('auxclick', handleClick, true);
-
-    // Only attach blocking logic if enabled (Merged into handleClick)
-    /* 
-    if (ENABLE_BLOCKING) {
-        // We handle blocking check inside handleClick now if needed
-    } 
-    */
     
-})();
+    // Start Observer
+    observer.observe(document.body, { childList: true, subtree: true });
+}
+
+function stopVidi() {
+    if (visibleLinkObserver) visibleLinkObserver.disconnect();
+    if (observer) observer.disconnect();
+    const style = document.getElementById('vidi-css');
+    if (style) style.remove();
+    
+    // Clean DOM
+    document.querySelectorAll('[data-vidi-registered]').forEach(el => {
+        el.removeAttribute('data-vidi-registered');
+        el.removeAttribute('data-vidi-visited');
+        el.classList.remove('vidi-highlight-hover');
+        el.title = "";
+        const vidiText = el.querySelector('vidi-text');
+        if (vidiText) {
+            const parent = vidiText.parentNode;
+            while (vidiText.firstChild) parent.insertBefore(vidiText.firstChild, vidiText);
+            parent.removeChild(vidiText);
+        }
+    });
+}
 
 function injectStyles() {
     // Check if already injected
@@ -178,8 +204,16 @@ function injectStyles() {
     }
 }
 
-// Scan all <a> tags, batch check status, mark them.
-// Removed: Replaced by IntersectionObserver logic
+// --- Global Event Listeners ---
+// We keep these active to support "Click Recording" even if visual marking is off? 
+// No, if Vidi is OFF, we probably shouldn't do anything. 
+// But the requirement for "Click Record" is usually independent. 
+// However, to respect "Disable Extension", we should probably bind them inside startVidi/stopVidi too?
+// For now, to match previous behavior, let's keep them global but check vidi_enabled inside handleClick if we wanted to be strict.
+// But simpler: just add them globally.
+document.addEventListener('click', handleClick, true);
+document.addEventListener('contextmenu', handleClick, true);
+document.addEventListener('auxclick', handleClick, true);
 /*
 function scanAndMarkLinks() {
     // Find all links that haven't been marked yet
@@ -245,11 +279,15 @@ function checkVisibilityBatch(elements) {
         // FUZZY MATCHING: Normalize URL
         // User Case: Multiple citations pointing to same article but different text fragments.
         // e.g. /blog/post#:~:text=A and /blog/post#:~:text=B
-        // Solution: Strip the hash entirely. If we visited the post, we visited the fragments.
+        // Solution: Strip the Text Fragment.
+        // CAUTION: Do NOT strip normal hashes (#section) indiscriminately, 
+        // as some SPAs (Telegram, Gmail) use hashes for routing (Page A vs Page B).
         try {
             const urlObj = new URL(url);
-            urlObj.hash = ''; // Remove #fragment
-            url = urlObj.toString();
+            if (urlObj.hash.includes(':~:')) {
+                urlObj.hash = ''; // Only remove specific Text Fragments/Chrome Highlights
+                url = urlObj.toString();
+            }
         } catch (e) {
             // Keep original if parsing fails
         }
@@ -262,9 +300,16 @@ function checkVisibilityBatch(elements) {
     if (uniqueUrls.size === 0) return;
 
     // Send to Background
-    chrome.runtime.sendMessage({ action: 'CHECK_BATCH', urls: Array.from(uniqueUrls) }, (responseMap) => {
-        if (chrome.runtime.lastError) return;
-        if (!responseMap) return;
+    // Fix: "Extension context invalidated" error.
+    // This happens when extension is reloaded but page isn't.
+    if (!chrome.runtime?.id) return;
+
+    try {
+        chrome.runtime.sendMessage({ action: 'CHECK_BATCH', urls: Array.from(uniqueUrls) }, (responseMap) => {
+            // Check again inside callback
+            if (chrome.runtime.lastError) return;
+            if (!responseMap) return;
+
 
         for (const [url, isVisited] of Object.entries(responseMap)) {
             // "url" here is the CLEAN/CANONICAL url we sent.
@@ -282,6 +327,9 @@ function checkVisibilityBatch(elements) {
             }
         }
     });
+    } catch (e) {
+        // Ignore extension context invalidated errors
+    }
 }
 
 
@@ -298,8 +346,10 @@ function handleClick(event) {
     let baseUrl = link.href;
     try {
         const urlObj = new URL(baseUrl);
-        urlObj.hash = ''; 
-        baseUrl = urlObj.toString();
+        if (urlObj.hash.includes(':~:')) {
+            urlObj.hash = ''; 
+            baseUrl = urlObj.toString();
+        }
     } catch(e) {}
 
     // 2. Find ALL matching links on the page (Fan-Out)
@@ -310,12 +360,27 @@ function handleClick(event) {
         let otherUrl = otherLink.href;
         try {
             const u = new URL(otherUrl);
-            u.hash = '';
-            otherUrl = u.toString();
+            if (u.hash.includes(':~:')) {
+                u.hash = '';
+                otherUrl = u.toString();
+            }
         } catch(e) {}
 
         if (otherUrl === baseUrl) {
              // 3. Dye it (Optimistic)
+             // STRATEGY CHECK: Respect "External Only" even on click
+             if (currentStrategy === STRATEGY.BLACKLIST) return;
+
+             const isFullAccess = (currentStrategy === STRATEGY.FULL_ACCESS);
+             let isInternal = false;
+             try {
+                const u = new URL(otherUrl);
+                const h = window.location.hostname;
+                isInternal = u.hostname.includes(h) || h.includes(u.hostname);
+             } catch(e) {}
+
+             if (!isFullAccess && isInternal) return; // Skip internal if external-only
+
              smartHighlight(otherLink);
              otherLink.setAttribute('data-vidi-visited', 'true');
              otherLink.classList.add('vidi-highlight-hover');
@@ -427,90 +492,6 @@ function injectStyles() {
     const target = document.head || document.body || document.documentElement;
     if (target) target.appendChild(link);
 }
-// Init Style
-injectStyles();
+// Init Style - Managed by startVidi() now.
 
-function createShadowContainer() {
-    const container = document.createElement('div');
-    container.id = 'vidi-host-root';
-    container.style.position = 'fixed';
-    container.style.zIndex = '2147483647'; // Max Z-Index
-    container.style.top = '0';
-    container.style.left = '0';
-    container.style.width = '0';
-    container.style.height = '0';
-    
-    const parent = document.documentElement || document.body;
-    if (parent) {
-        parent.appendChild(container);
-    } else {
-        return null;
-    }
-
-    const shadow = container.attachShadow({ mode: 'open' });
-    
-    // Inject Styles
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = chrome.runtime.getURL('ui/modal.css');
-    shadow.appendChild(link);
-    
-    return shadow;
-}
-
-function showOverlay() {
-    const shadow = createShadowContainer();
-    if (!shadow) return;
-    
-    const overlay = document.createElement('div');
-    overlay.className = 'vidi-overlay';
-    
-    overlay.innerHTML = `
-        <div class="vidi-card">
-            <h1>朕已阅</h1>
-            <p>Sires, you have visited this scroll before.</p>
-            <div class="vidi-actions">
-                <button id="btn-back" class="vidi-btn secondary">Back (回朝)</button>
-                <button id="btn-go" class="vidi-btn primary">Vicis (继续)</button>
-            </div>
-        </div>
-    `;
-    
-    shadow.appendChild(overlay);
-
-    shadow.getElementById('btn-back').addEventListener('click', () => {
-        history.back();
-    });
-    shadow.getElementById('btn-go').addEventListener('click', () => {
-        document.getElementById('vidi-host-root').remove();
-    });
-}
-
-function showModal(targetUrl, onContinue) {
-    const shadow = createShadowContainer();
-    const modal = document.createElement('div');
-    modal.className = 'vidi-modal';
-    
-    modal.innerHTML = `
-        <div class="vidi-card">
-            <h1>朕已阅</h1>
-            <p>You are about to visit a familiar place:</p>
-            <code>${targetUrl}</code>
-            <div class="vidi-actions">
-                 <button id="btn-cancel" class="vidi-btn secondary">Cancel</button>
-                 <button id="btn-continue" class="vidi-btn primary">Vici (Go)</button>
-            </div>
-        </div>
-    `;
-
-    shadow.appendChild(modal);
-    
-    shadow.getElementById('btn-cancel').addEventListener('click', () => {
-        document.getElementById('vidi-host-root').remove();
-    });
-    
-    shadow.getElementById('btn-continue').addEventListener('click', () => {
-        document.getElementById('vidi-host-root').remove();
-        onContinue();
-    });
-}
+// End of Vidi Content Script

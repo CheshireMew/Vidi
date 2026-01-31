@@ -1,18 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Vidi - 朕已阅",
-  "version": "1.0.0",
-  "description": "Warns you before visiting a page you've already read. Veni, Vidi, Vici.",
-  "permissions": ["history", "storage", "tabs", "scripting"],
-  "host_permissions": ["<all_urls>"],
-  "action": {
-    "default_popup": "popup.html",
-    "default_icon": {
-      "16": "icons/icon16.png",
-      "48": "icons/icon48.png",
-      "128": "icons/icon128.png"
-    }
-  },
+  "name": "Vidi - 既视感",
+  "version": "1.0",
+  "description": "Smartly highlights visited links with a golden touch.",
+  "permissions": ["history", "storage", "tabs"],
   "background": {
     "service_worker": "background.js"
   },
@@ -23,6 +14,14 @@
       "run_at": "document_start"
     }
   ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -30,7 +29,7 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["ui/modal.css", "ui/modal.js", "ui/visited.css", "icons/*.png"],
+      "resources": ["ui/visited.css"],
       "matches": ["<all_urls>"]
     }
   ]

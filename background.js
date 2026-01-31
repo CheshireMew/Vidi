@@ -7,15 +7,7 @@ const LOG_PREFIX = "[Vidi-BG] ";
 
 // Listener: Check URL on demand (from Content Script)
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    if (request.action === 'CHECK_URL') {
-        console.log(LOG_PREFIX + "Received check request for:", request.url);
-        // Strict Check for current page (avoid self-race)
-        checkHistoryDebug(request.url, true).then(result => {
-            console.log(LOG_PREFIX + "Final Verdict:", result.visited, "Reason:", result.reason);
-            sendResponse(result);
-        });
-        return true; 
-    }
+    // CHECK_URL Removed: Legacy blocking logic.
 
     if (request.action === 'CHECK_BATCH') {
         const urls = request.urls || [];
@@ -86,17 +78,4 @@ async function checkHistoryDebug(url, strict = true) {
 }
 
 
-// Icon Updater (Simplified for Debug)
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-    if (changeInfo.status === 'complete' && tab.url) {
-        // Just verify, don't spam logs here
-        checkHistoryDebug(tab.url).then(result => {
-             if (result.visited) {
-                chrome.action.setBadgeText({ text: "OLD", tabId: tabId });
-                chrome.action.setBadgeBackgroundColor({ color: "#FF9800", tabId: tabId });
-            } else {
-                chrome.action.setBadgeText({ text: "", tabId: tabId });
-            }
-        });
-    }
-});
+// Badge Logic Removed: User found it confusing. Vidi is now silent by default.
